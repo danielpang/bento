@@ -23,7 +23,10 @@ const MAX_UNTRACKED_PER_REPO = 10;
 const INLINE_CAP_BYTES = 1024 * 1024;
 const EXEC_TIMEOUT_MS = 60_000;
 
-export type ArtifactKind = "markdown" | "mermaid" | "image" | "html" | "file";
+export type ArtifactKind = "markdown" | "mermaid" | "image" | "html" | "theme" | "file";
+
+/** A theme for the desktop app, which reads it as data and is the only judge of it. */
+export const THEME_ARTIFACT_SUFFIX = ".bentotheme.json";
 
 interface Classified {
   kind: ArtifactKind;
@@ -37,6 +40,9 @@ interface Classified {
  * it can carry script, so it is downloaded, not rendered.
  */
 export function classifyArtifact(path: string): Classified {
+  if (path.toLowerCase().endsWith(THEME_ARTIFACT_SUFFIX)) {
+    return { kind: "theme", mime: "application/json", text: true };
+  }
   const ext = (/\.[A-Za-z0-9]+$/.exec(path)?.[0] ?? "").toLowerCase();
   switch (ext) {
     case ".md":

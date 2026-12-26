@@ -7,6 +7,7 @@ use rune_kit::{Kit, Markdown, PaletteSeed};
 pub mod catalog;
 pub mod custom;
 pub mod file;
+pub mod guide;
 pub mod library;
 pub mod scene;
 pub mod shader;

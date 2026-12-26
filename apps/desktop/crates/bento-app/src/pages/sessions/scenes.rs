@@ -438,6 +438,10 @@ pub const SCENES: &[Scene] = &[
         c.prompt = rune::TextEdit::new("Where does the login flow live, and why does it redirect twice?");
         s.sessions.compose = Some(c);
     }),
+    ("sessions/compose-theme", |s| {
+        base(s);
+        crate::pages::settings::themes::design_with_agent(s);
+    }),
     ("sessions/compose-free", |s| {
         base(s);
         s.sessions.list = List::Ready(Vec::new());

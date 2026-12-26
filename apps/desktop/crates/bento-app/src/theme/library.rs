@@ -82,6 +82,19 @@ fn placed(folder: &Path, theme: &Custom) -> Custom {
     theme
 }
 
+/// Keeps the format guide in the themes folder as this version of the app reads themes.
+pub fn keep_guide(dir: &Path) {
+    let (path, guide) = (dir.join("README.md"), super::guide::text());
+    let ours = |held: &str| held.starts_with(super::guide::HEADING);
+    match std::fs::read_to_string(&path) {
+        Ok(held) if held == guide || !ours(&held) => {}
+        Err(e) if e.kind() != io::ErrorKind::NotFound => {}
+        _ => {
+            let _ = replace(&path, &guide);
+        }
+    }
+}
+
 /// Writes a shader the editor made to its file in the theme's folder. A file already there
 /// is its author's unless the editor changed the source.
 fn keep_shader(folder: &Path, theme: &Custom, always: bool) -> io::Result<()> {

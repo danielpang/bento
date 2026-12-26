@@ -138,7 +138,7 @@ pub(crate) fn entry(e: &Entry, n: &str, home: Home, s: &State, t: &Tokens, k: &K
             let drawn = report.map_or_else(|| user(text, &key, t, k), |report| report_card(&report, &key, s, t, k));
             message::with_actions(drawn, true, &words, *said, &key, None, s, t, k)
         }
-        Entry::Media(files) => crate::media::strip(s, files, &format!("media-{n}"), t),
+        Entry::Media(files) => crate::media::strip(s, files, home.feature(s), &format!("media-{n}"), t),
         Entry::Agent(text, said) => {
             let key = format!("agent-{n}");
             let more = crate::view::offers_view(text, home, s).then(|| message::show_as_view(home, &key, k));

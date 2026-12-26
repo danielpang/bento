@@ -22,6 +22,7 @@ pub fn load(s: &mut State) {
         keep_rotation(s);
     }
     if std::fs::create_dir_all(&dir).is_ok() {
+        library::keep_guide(&dir);
         let bus = s.conn.bus.clone();
         library::watch(dir, move || bus.send(Msg::ThemesChanged));
         let bus = s.conn.bus.clone();
@@ -177,6 +178,24 @@ fn ask_to_remove(s: &mut State, id: String, name: &str) {
         danger: true,
         action: Pending::RemoveTheme(id),
     });
+}
+
+/// Opens a new session whose message holds the theme format, with the caret where the person's
+/// own words go.
+pub fn design_with_agent(s: &mut State) {
+    crate::pages::show(s, crate::state::Screen::Sessions);
+    s.sessions.archive = None;
+    let drafted = crate::pages::sessions::compose_of(s).is_some_and(|c| !c.prompt.text.trim().is_empty() && c.prompt.text != crate::theme::guide::prompt()) || crate::attach::has_files(s, crate::attach::Target::Compose);
+    if drafted {
+        s.toast("Send or clear the session you are writing, then ask again.");
+        return;
+    }
+    crate::pages::sessions::compose(s);
+    if let Some(compose) = crate::pages::sessions::compose_of(s) {
+        compose.prompt = rune::TextEdit::new(crate::theme::guide::prompt());
+        (compose.prompt.anchor, compose.prompt.focus) = (crate::theme::guide::PROMPT_LEAD.len(), crate::theme::guide::PROMPT_LEAD.len());
+        compose.prompt.focused = true;
+    }
 }
 
 pub(super) fn show_folder(s: &mut State, id: &str) {

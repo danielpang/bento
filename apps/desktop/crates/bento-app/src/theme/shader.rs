@@ -14,6 +14,19 @@ use super::custom;
 const PRELUDE: &str = include_str!("shaders/prelude.wgsl");
 const ENTRY: &str = include_str!("shaders/entry.wgsl");
 
+/// What a scene can call, as the guide lists it: the call, and what it gives.
+pub const HELPERS: [(&str, &str); 9] = [
+    ("bento_color(i)", "color `i` of the scene's `colors` in the variant shown, counting from 0 and wrapping around. With no colors given: the theme's background, then its accent."),
+    ("bento_param(i)", "number `i` of `params`, counting from 0."),
+    ("bento_bg()", "the theme's background color."),
+    ("bento_accent()", "the theme's accent color."),
+    ("bento_size()", "the window's size in points, for keeping shapes round."),
+    ("bento_dark()", "true in the dark variant."),
+    ("bento_hash(p)", "a steady random number from 0 to 1 for the point `p`."),
+    ("bento_noise(p)", "smooth noise from 0 to 1."),
+    ("bento_fbm(p)", "five layers of that noise, for clouds and haze."),
+];
+
 pub const MAX_COLORS: usize = 6;
 pub const MAX_PARAMS: usize = 16;
 /// The file a shader the editor starts is kept in.

@@ -373,7 +373,7 @@ export interface FeatureChanges {
   repositories: RepositoryChanges[];
 }
 
-export type RunArtifactKind = "markdown" | "mermaid" | "image" | "html" | "file";
+export type RunArtifactKind = "markdown" | "mermaid" | "image" | "html" | "theme" | "file";
 
 /** A file an agent produced for people, captured when its run ended. Metadata only. */
 export interface RunArtifact {

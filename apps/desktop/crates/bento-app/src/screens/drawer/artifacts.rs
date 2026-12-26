@@ -23,6 +23,7 @@ fn kind_words(kind: &str) -> &'static str {
         "mermaid" => "Diagram",
         "image" => "Image",
         "html" => "Page",
+        "theme" => "Theme",
         _ => "File",
     }
 }

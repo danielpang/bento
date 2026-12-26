@@ -18,7 +18,7 @@ mod providers;
 mod skills;
 mod theme_editor;
 mod scene_editor;
-mod themes;
+pub(crate) mod themes;
 
 use bento_client::{AccountLogin, AgentAccount, AgentProfile, AgentTool, CatalogProvider, Feature, Health, MachineSettings, Pipeline, Project, SavedSecret, SkillList};
 use rune::{Cx, El, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, row, spacer};
@@ -510,7 +510,7 @@ fn choose_mode(s: &mut State, mode: Mode) {
 }
 
 /// A person pressed a theme's card: a shader left out after a crash gets another try.
-fn pick_theme(s: &mut State, id: String) {
+pub(crate) fn pick_theme(s: &mut State, id: String) {
     if let Some(shader) = s.settings.custom.iter().find(|c| c.id == id).and_then(|c| c.shader.as_ref()) {
         theme::trial::retry(shader.mark());
     }
@@ -762,6 +762,26 @@ fn appearance(s: &State, t: &Tokens, k: &Kit) -> El {
                 .child(el().w(32.0).h(32.0).radius(16.0).center().fill(t.text.alpha(0.07)).child(rune::icon(&icons::PLUS, 16.0).color(t.dim)))
                 .child(label("New theme", 12.5, 450.0, t.dim)),
         );
+        if s.phase == crate::state::Phase::Ready && s.project.is_some() {
+            own = own.child(
+                col()
+                    .key("design-theme")
+                    .w(136.0)
+                    .h(THEME_CARD_H)
+                    .gap(8.0)
+                    .center()
+                    .radius(10.0)
+                    .border(1.0, t.line)
+                    .role("button")
+                    .label("Design with an agent")
+                    .help("Start a session that designs a theme from your words. It comes back as a card to use or add.")
+                    .focusable(true)
+                    .touch(t)
+                    .on_press(themes::design_with_agent)
+                    .child(el().w(32.0).h(32.0).radius(16.0).center().fill(t.text.alpha(0.07)).child(rune::icon(&icons::AGENT, 16.0).color(t.dim)))
+                    .child(label("Ask an agent", 12.5, 450.0, t.dim)),
+            );
+        }
     }
     const RAIL_LIVE: &str = "Show running and waiting cards in the hidden sidebar";
     let on = s.settings.rail_live;
@@ -855,7 +875,7 @@ fn theme_card(id: &str, name: &str, help: &str, on: bool, look: &dyn Fn(bool) ->
 }
 
 /// The colors a theme paints with, in the variant the window shows now.
-fn swatches(p: &Tokens) -> El {
+pub(crate) fn swatches(p: &Tokens) -> El {
     let dot = |c: rune::color::Color| el().w(10.0).h(10.0).radius(5.0).fill(c).border(1.0, p.text.alpha(0.18));
     let chip = row().px(2.0).gap(2.0).child(dot(p.bg)).child(dot(p.raised)).child(dot(p.text));
     let colors = [p.brand, p.running, p.succeeded, p.gated, p.failed].into_iter().fold(row().gap(4.0), |r, c| r.child(dot(c)));
@@ -864,7 +884,7 @@ fn swatches(p: &Tokens) -> El {
 
 /// A small drawing of the window in a theme, over its moving background if it has one; System is
 /// split down the middle.
-fn preview(look: &dyn Fn(bool) -> Tokens, mode: Mode, scene: Option<(&str, Motion)>, moving: bool) -> El {
+pub(crate) fn preview(look: &dyn Fn(bool) -> Tokens, mode: Mode, scene: Option<(&str, Motion)>, moving: bool) -> El {
     let half = |dark: bool| {
         let p = look(dark);
         let (panel, page) = if scene.is_some() { (p.panel.alpha(0.72), p.bg.alpha(0.2)) } else { (p.panel, p.bg) };

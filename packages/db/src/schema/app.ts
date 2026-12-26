@@ -726,7 +726,7 @@ export const runArtifacts = pgTable(
     // title. Do not invent a placeholder stage.
     /** Where the agent wrote it, relative to the workspace. Display only. */
     path: text("path").notNull(),
-    kind: text("kind", { enum: ["markdown", "mermaid", "image", "html", "file"] }).notNull(),
+    kind: text("kind", { enum: ["markdown", "mermaid", "image", "html", "theme", "file"] }).notNull(),
     mime: text("mime").notNull(),
     size: integer("size").notNull(),
     content: text("content"),

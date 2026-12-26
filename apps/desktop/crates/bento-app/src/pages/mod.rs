@@ -8,6 +8,7 @@ pub mod project;
 pub mod sessions;
 pub mod settings;
 pub mod swarms;
+pub mod theme_offer;
 
 use rune::{Cx, El, KeyEvent, Tx};
 use rune_kit::Kit;
