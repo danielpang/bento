@@ -127,6 +127,12 @@ fn menu_keys(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
     }
+    for &(_, keys, action) in THEME_ACTIONS {
+        if pressed(keys) {
+            action(s, tx);
+            return true;
+        }
+    }
     if pressed("mod+q") {
         tx.quit();
         return true;
@@ -443,7 +449,22 @@ fn toggle_browser(s: &mut State, _: &mut Tx) {
     }
 }
 
+fn next_theme(s: &mut State, _: &mut Tx) {
+    s.enter(s.focused);
+    pages::settings::cycle_theme(s, true);
+}
+
+fn previous_theme(s: &mut State, _: &mut Tx) {
+    s.enter(s.focused);
+    pages::settings::cycle_theme(s, false);
+}
+
 type MenuAction = fn(&mut State, &mut Tx);
+
+const THEME_ACTIONS: &[(&str, &str, MenuAction)] = &[
+    ("Next Theme", shortcuts::NEXT_THEME, next_theme),
+    ("Previous Theme", shortcuts::PREVIOUS_THEME, previous_theme),
+];
 
 const CREATE_ACTIONS: &[(&str, &str, MenuAction)] = &[
     ("New Session", shortcuts::NEW_SESSION, new_session),
@@ -468,6 +489,8 @@ fn menus(update: (&'static str, bool)) -> Vec<MenuItem<State>> {
     }
     // From the menu, because a page that has the keyboard keeps every other key.
     items.push(MenuItem::new("Browser", toggle_browser).menu("View").key_equivalent(chord(shortcuts::BROWSER)));
+    let themes = THEME_ACTIONS.iter().map(|&(title, keys, action)| MenuItem::new(title, action).key_equivalent(chord(keys)));
+    items.push(MenuItem::submenu("Theme", themes).menu("View"));
     items.push(MenuItem::new("Send Feedback…", send_feedback).menu("Help"));
     for (n, (screen, name)) in shortcuts::PAGES.into_iter().enumerate() {
         items.push(MenuItem::with_action(name, go(screen)).id(format!("view-{name}")).menu("View").key_equivalent(chord(&shortcuts::page(n))));
@@ -599,6 +622,10 @@ mod tests {
         for &(title, keys, _) in super::CREATE_ACTIONS {
             let item = items.iter().find(|item| item.title() == title).unwrap();
             assert_eq!(item.key_equivalent_shortcut(), Some(&super::chord(keys)));
+        }
+        let themes = items.iter().find(|item| item.title() == "Theme").and_then(|item| item.children()).unwrap();
+        for (item, &(title, keys, _)) in themes.iter().zip(super::THEME_ACTIONS) {
+            assert_eq!((item.title(), item.key_equivalent_shortcut()), (title, Some(&super::chord(keys))));
         }
     }
 

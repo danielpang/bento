@@ -17,6 +17,7 @@ mod projects;
 mod providers;
 mod skills;
 mod theme_editor;
+mod themes;
 
 use bento_client::{AccountLogin, AgentAccount, AgentProfile, AgentTool, CatalogProvider, Feature, Health, MachineSettings, Pipeline, Project, SavedSecret, SkillList};
 use rune::{Cx, El, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, row, spacer};
@@ -134,8 +135,12 @@ pub struct PageState {
     pub mode: Mode,
     /// The chosen theme's id, in `custom` or `theme::catalog::THEMES`.
     pub theme: String,
-    /// The themes this person made, in the order they made them.
+    /// The themes this person keeps, as their folders were last read, by name.
     pub custom: Vec<theme::custom::Custom>,
+    /// The ids of the themes Next Theme goes through.
+    pub rotation: Vec<String>,
+    /// The notice naming the theme Next Theme last showed, which the next one replaces.
+    pub theme_notice: Option<u64>,
     /// A custom theme being made or changed, which the window shows until it is saved or cancelled.
     pub editor: Option<theme_editor::Editor>,
     pub theme_name: TextEdit,
@@ -168,6 +173,8 @@ pub enum Msg {
     Cards { project: String, result: Result<usize, String> },
     Health(Result<Health, String>),
     Flags(bool),
+    /// Something under the themes folder changed.
+    ThemesChanged,
     FreeModels(Result<bento_client::FreeModels, String>),
     Saved { name: &'static str, result: Result<(), String> },
     Acted { reload: Reload, result: Result<(), String> },
@@ -217,6 +224,7 @@ pub fn apply(s: &mut State, m: Msg) {
         }
         Msg::Health(r) => s.settings.local.health = r.into(),
         Msg::Flags(beta) => s.settings.beta = beta,
+        Msg::ThemesChanged => themes::reload(s),
         // A failed read keeps what was known: an older server has no answer, and none is no fallback.
         Msg::FreeModels(Ok(free)) => s.settings.free_models = Some(free),
         Msg::FreeModels(Err(_)) => {}
@@ -432,10 +440,6 @@ fn theme_file() -> std::path::PathBuf {
     data::data_dir().join("mac-app").join("theme")
 }
 
-fn custom_file() -> std::path::PathBuf {
-    data::data_dir().join("mac-app").join("custom-themes.json")
-}
-
 /// The window's tokens: a theme being edited on this page, else the chosen one.
 pub fn window_tokens(s: &State, system_dark: bool) -> Tokens {
     match &s.settings.editor {
@@ -459,14 +463,13 @@ pub fn load_appearance(s: &mut State) {
         Ok("light") => Mode::Light,
         _ => Mode::System,
     };
-    s.settings.custom = std::fs::read_to_string(custom_file()).map(|t| theme::custom::from_json(&t)).unwrap_or_default();
+    themes::load(s);
     let id = std::fs::read_to_string(theme_file()).unwrap_or_default().trim().to_owned();
-    s.settings.theme = if s.settings.custom.iter().any(|c| c.id == id) { id } else { theme::catalog::find(&id).id.to_owned() };
+    s.settings.theme = if themes::is_known(s, &id) { id } else { theme::catalog::BENTO.to_owned() };
 }
 
-fn save_custom(s: &mut State) {
-    let json = (!s.settings.custom.is_empty()).then(|| theme::custom::to_json(&s.settings.custom));
-    keep(s, custom_file(), json.as_deref());
+pub fn cycle_theme(s: &mut State, forward: bool) {
+    themes::cycle(s, forward);
 }
 
 /// Writes `value` to `path`, or removes the file when there is nothing to keep.
@@ -639,7 +642,7 @@ fn confirm(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
             Pending::RemoveProfile(id) => spawn(s, Reload::Profiles, Box::new(move |c| c.delete_profile(&id).map(drop).map_err(data::err))),
             Pending::RemoveStage(id) => spawn(s, Reload::Pipeline, Box::new(move |c| c.delete_stage(&id).map_err(data::err))),
             Pending::RemoveSkill(at) => spawn(s, Reload::Skills, Box::new(move |c| c.delete_skill(&at).map_err(data::err))),
-            Pending::RemoveTheme(id) => theme_editor::remove(s, &id),
+            Pending::RemoveTheme(id) => themes::remove(s, &id),
             Pending::Restart => local::check_and_restart(s),
         }
     };
@@ -685,7 +688,8 @@ fn appearance(s: &State, t: &Tokens, k: &Kit) -> El {
         let id = theme.id;
         let look = |dark: bool| theme::tokens(id, dark, &[]);
         let help = theme.scene.map_or(theme.source, |scene| scene.about());
-        let card = theme_card(id, theme.name, help, chosen == id, &look, mode, window_dark, theme.scene, None, t)
+        let card = theme_card(id, theme.name, help, chosen == id, &look, mode, window_dark, theme.scene, marks(s, id, None, t), t)
+            .child(themes::actions(s, id, theme.name, false, &format!("theme-{id}"), window_dark, t, k))
             .on_press(move |s: &mut State| choose_theme(s, id.to_owned()));
         if theme.scene.is_some() {
             animated = animated.child(card);
@@ -693,26 +697,25 @@ fn appearance(s: &State, t: &Tokens, k: &Kit) -> El {
             grid = grid.child(card);
         }
     }
+    let mut own = row().key("themes-own").w_full().gap(12.0).flex_wrap().role("radiogroup").label("Yours");
     let editing = s.settings.editor.as_ref();
     for c in &s.settings.custom {
         let c = editing.map(|e| &e.draft).filter(|d| d.id == c.id).unwrap_or(c);
         let look = |dark: bool| theme::derive(c.palette(dark), dark);
-        let (id, edit_id) = (c.id.clone(), c.id.clone());
-        let edit = icons::button(&icons::EDIT, &format!("Edit {}", c.name))
-            .on_press(move |s: &mut State| theme_editor::edit(s, &edit_id, window_dark))
-            .build(k)
-            .key(format!("theme-edit-{}", c.id));
-        let card = theme_card(&c.id, &c.name, "A theme you made", chosen == c.id, &look, mode, window_dark, None, Some(edit), t)
+        let id = c.id.clone();
+        let help = c.problem.as_deref().unwrap_or(if c.about.is_empty() { "A theme of your own" } else { &c.about });
+        let card = theme_card(&c.id, &c.name, help, chosen == c.id, &look, mode, window_dark, None, marks(s, &c.id, c.problem.as_deref(), t), t)
+            .child(themes::actions(s, &c.id, &c.name, true, &format!("theme-{}", c.id), window_dark, t, k))
             .on_press(move |s: &mut State| choose_theme(s, id.clone()));
-        grid = grid.child(card);
+        own = own.child(card);
     }
     if let Some(e) = editing.filter(|e| e.new) {
         let look = |dark: bool| theme::derive(e.draft.palette(dark), dark);
         let name = if s.settings.theme_name.text.trim().is_empty() { "My theme" } else { s.settings.theme_name.text.trim() };
-        grid = grid.child(theme_card(&e.draft.id, name, "Not saved yet", true, &look, mode, window_dark, None, None, t));
+        own = own.child(theme_card(&e.draft.id, name, "Not saved yet", true, &look, mode, window_dark, None, None, t));
     } else {
         let from = s.settings.theme.clone();
-        grid = grid.child(
+        own = own.child(
             col()
                 .key("theme-new")
                 .w(136.0)
@@ -764,11 +767,22 @@ fn appearance(s: &State, t: &Tokens, k: &Kit) -> El {
                 .child(label("Animated", 11.5, 550.0, t.dim))
                 .child(animated)
                 .child(label("Colors", 11.5, 550.0, t.dim))
-                .child(grid),
+                .child(grid)
+                .child(label("Yours", 11.5, 550.0, t.dim))
+                .child(own),
         )
         .child(background::view(s, t, k));
     let page = if crate::app_icon::supported() { page.child(app_icon::view(s, t, k)) } else { page };
     page.child(rail)
+}
+
+/// What a card says beside its theme's name: a warning about its file, and its place in the
+/// rotation.
+fn marks(s: &State, id: &str, problem: Option<&str>, t: &Tokens) -> Option<El> {
+    let starred = themes::starred(s, id);
+    let warning = problem.map(|why| rune::icon(&icons::WARNING, 12.0).color(t.gated).role("img").label(why.to_owned()).help(why.to_owned()));
+    let star = starred.then(|| rune::icon(&icons::STAR_ON, 11.0).color(t.faint).role("img").label("In the rotation").help("In the rotation Next Theme goes through"));
+    (starred || problem.is_some()).then(|| row().gap(4.0).center_y().children(warning.into_iter().chain(star)))
 }
 
 /// A theme card's height: its preview, swatches and name.
@@ -803,6 +817,7 @@ fn theme_card(id: &str, name: &str, help: &str, on: bool, look: &dyn Fn(bool) ->
         .label(name.to_owned())
         .help(help.to_owned())
         .checked(on)
+        .hover_group()
         .focusable(true)
         .touch(t)
         .child(preview(look, mode, scene, crate::backdrop::moves(t.still, true)))
@@ -885,6 +900,7 @@ const SCENES: &[Scene] = &[
     ("settings/appearance-icon", fixtures::appearance_icon),
     ("settings/appearance-icon-light", fixtures::appearance_icon_light),
     ("settings/appearance-custom", fixtures::appearance_custom),
+    ("settings/appearance-yours", fixtures::appearance_yours),
     ("settings/appearance-editor", fixtures::appearance_editor),
     ("settings/appearance-editor-new", fixtures::appearance_editor_new),
     ("settings/shortcuts", fixtures::shortcuts),
