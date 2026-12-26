@@ -67,7 +67,8 @@ await copyPostgres(path.join(dist, "postgres"));
 
 async function copyPostgres(target) {
   const serverRequire = createRequire(path.join(repo, "apps/server/package.json"));
-  const pkg = `@embedded-postgres/${process.platform}-${arch}`;
+  // Both Mac packages hold the same universal binaries, and only this Mac's is installed.
+  const pkg = `@embedded-postgres/${process.platform}-${process.platform === "darwin" ? process.arch : arch}`;
   const native = path.resolve(path.dirname(serverRequire.resolve(pkg)), "..", "native");
   await fs.cp(native, target, { recursive: true, ...(process.platform === "darwin" ? { dereference: true } : { verbatimSymlinks: true }), filter: (f) => !f.endsWith("pg-symlinks.json") });
   if (process.platform !== "darwin") return;

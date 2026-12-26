@@ -98,7 +98,8 @@ jobs:
             platform: linux-arm64
           - runner: macos-15-intel
             platform: darwin-x64
-          - runner: macos-15
+          # Built on Intel, where GitHub has runners to spare: it often has none for Apple Silicon.
+          - runner: macos-15-intel
             platform: darwin-arm64
     steps:
       - uses: actions/checkout@v5
@@ -114,11 +115,31 @@ jobs:
       - name: Package native dependencies and stamp the version
         env:
           TAG: ${{ needs.resolve.outputs.tag }}
-          EXPECTED_PLATFORM: ${{ matrix.platform }}
+          BENTO_CLI_PLATFORM: ${{ matrix.platform }}
         run: |
-          test "$(node -p 'process.platform + "-" + process.arch')" = "$EXPECTED_PLATFORM"
+          OS="${BENTO_CLI_PLATFORM%-*}"
+          ARCH="${BENTO_CLI_PLATFORM#*-}"
+          if [ "$(node -p 'process.platform + "-" + process.arch')" != "$BENTO_CLI_PLATFORM" ]; then
+            # pnpm then installs the other architecture's Postgres, and node-gyp compiles for it
+            # rather than pnpm reusing what this runner compiled for itself.
+            npm pkg set --json "pnpm.supportedArchitectures={\"os\":[\"$OS\"],\"cpu\":[\"$ARCH\"]}"
+            export npm_config_arch="$ARCH" npm_config_side_effects_cache=false
+          fi
           node scripts/package-cli.mjs "$TAG"
+      # This runner cannot start the Apple Silicon CLI, which is the same JavaScript as Intel's.
+      - name: Check the binaries are for Apple Silicon
+        if: ${{ matrix.platform == 'darwin-arm64' }}
+        run: |
+          mkdir "$RUNNER_TEMP/cli"
+          tar -xzf release-dist/bento-cli-*.tar.gz -C "$RUNNER_TEMP/cli"
+          find "$RUNNER_TEMP/cli" -type f \( -name '*.node' -o -name postgres -o -name initdb -o -name pg_ctl \) > binaries.txt
+          grep -q '/darwin-arm64/native/bin/postgres$' binaries.txt
+          while IFS= read -r FILE; do
+            echo "$FILE: $(lipo -archs "$FILE")"
+            lipo "$FILE" -verify_arch arm64
+          done < binaries.txt
       - name: Install and test the release outside the checkout
+        if: ${{ matrix.platform != 'darwin-arm64' }}
         env:
           TAG: ${{ needs.resolve.outputs.tag }}
           PLATFORM: ${{ matrix.platform }}
