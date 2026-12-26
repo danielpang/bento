@@ -19,6 +19,7 @@ glyph!(VIEW, "bento-view", r#"<g stroke="currentColor" stroke-width="1.5" stroke
 glyph!(SEND, "bento-send", r#"<path d="M8 13V3.5M3.5 8L8 3.5L12.5 8" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>"#);
 glyph!(CLOSE, "bento-close", r#"<path d="M4 4L12 12M12 4L4 12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>"#);
 glyph!(PLUS, "bento-plus", r#"<path d="M8 3V13M3 8H13" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/>"#);
+glyph!(MINUS, "bento-minus", r#"<path d="M3 8H13" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/>"#);
 glyph!(NEW_CHAT, "bento-new-chat", r#"<path d="M7.5 3H4.2C3.5 3 3 3.5 3 4.2V11.8C3 12.5 3.5 13 4.2 13H11.8C12.5 13 13 12.5 13 11.8V8.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" fill="none"/><path d="M11.5 2.7L13.3 4.5L8.4 9.4L6.2 9.8L6.6 7.6Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" fill="none"/>"#);
 glyph!(SWITCH, "bento-switch", r#"<path d="M3 5.5H12.5M10 3L12.5 5.5L10 8M13 10.5H3.5M6 8L3.5 10.5L6 13" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#);
 glyph!(STOP, "bento-stop", r#"<rect x="4" y="4" width="8" height="8" rx="1.5" fill="currentColor"/>"#);

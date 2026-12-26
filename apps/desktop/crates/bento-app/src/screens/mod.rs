@@ -214,11 +214,11 @@ fn shell(s: &State, cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec<El>
         _ => pages::inspector(s, cx, t, k, layer),
     };
     // A glass, picture or animated background shows through the frame and, as much as the slider says, the panes.
-    let under = crate::backdrop::layer(s, k.c.bg_deep, t, crate::backdrop::moves(t.still, cx.window_focused()));
+    let under = crate::backdrop::layer(s, k.c.bg_deep, t, pages::settings::window_dark(s, cx.system_dark()), crate::backdrop::moves(t.still, cx.window_focused()));
     let mut frame = k.clone();
     if under.is_some() {
         frame.c.bg_deep = rune::Color::TRANSPARENT;
-        frame.c.bg_base = k.c.bg_base.alpha(s.backdrop.tint());
+        frame.c.bg_base = k.c.bg_base.alpha(crate::backdrop::tint(s));
     }
     let side = side.map(|e| theme::floating_pane(e, t, &frame));
     card::dialogs(s, k, layer);

@@ -31,8 +31,21 @@ pub fn load(s: &mut State) {
 /// folder is gone stays chosen and draws as Bento's, so one being rewritten comes back as itself.
 pub fn reload(s: &mut State) {
     let dir = library::dir();
-    s.settings.custom = library::load(&dir, &s.settings.custom);
+    let loaded = library::load(&dir, &s.settings.custom);
+    // Only then: a background the person picked over a scene stays picked.
+    if adopt(s, loaded) {
+        crate::backdrop::follow_theme(s);
+    }
     s.settings.rotation = library::rotation(&dir);
+}
+
+/// Takes `themes` as the person's own, and says whether the chosen theme gained or lost its
+/// scene by it.
+fn adopt(s: &mut State, themes: Vec<Custom>) -> bool {
+    let animated = |s: &State| crate::theme::look(&s.settings.theme, &s.settings.custom).is_some();
+    let was = animated(s);
+    s.settings.custom = themes;
+    animated(s) != was
 }
 
 pub fn is_known(s: &State, id: &str) -> bool {
@@ -104,7 +117,7 @@ pub fn duplicate(s: &mut State, id: &str, dark: bool) {
         None => {
             let name = format!("{} copy", catalog::find(id).name);
             let to = free_id(s, &name);
-            library::save(&dir, &Custom::based_on(to.clone(), name, id)).map(|()| to)
+            library::save(&dir, &Custom { scene: crate::theme::look(id, &[]), ..Custom::based_on(to.clone(), name, id) }).map(|()| to)
         }
     };
     match made {
@@ -189,4 +202,23 @@ pub fn actions(s: &State, id: &str, name: &str, own: Option<&Custom>, card: &str
         bar = bar.child(small(&icons::REMOVE, format!("Delete {name}")).on_press(move |s: &mut State| ask_to_remove(s, at.clone(), &named)).build(k).key(format!("remove-theme-{id}")));
     }
     el().pin(None, Some(9.0), Some(9.0), None).group_opacity(0.0, 1.0).group_focus_within(card.to_owned()).child(bar)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_background_follows_only_a_scene_gained_or_lost() {
+        let mut s = State::new();
+        let still = Custom::based_on("mine".into(), "Mine".into(), "nord");
+        let moving = Custom { scene: crate::theme::look("tide", &[]), ..still.clone() };
+        s.settings.theme = "mine".into();
+        assert!(!adopt(&mut s, vec![still.clone()]));
+        assert!(adopt(&mut s, vec![moving.clone()]), "its file gained a scene");
+        assert!(!adopt(&mut s, vec![Custom { name: "Renamed".into(), ..moving.clone() }]), "any other change leaves a picked background alone");
+        assert!(adopt(&mut s, vec![still]), "its file lost the scene");
+        s.settings.theme = "tide".into();
+        assert!(!adopt(&mut s, vec![moving]), "another theme's scene is not the chosen one's");
+    }
 }

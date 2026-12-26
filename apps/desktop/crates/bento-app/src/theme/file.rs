@@ -5,6 +5,7 @@ use serde_json::{Map, Value};
 
 use super::catalog;
 use super::custom::{self, Custom, STYLES};
+use super::scene;
 
 pub const VERSION: u64 = 2;
 pub const MAX_BYTES: u64 = 256 * 1024;
@@ -73,6 +74,7 @@ pub fn read(id: &str, text: &str) -> Result<Custom, String> {
         }
         *theme.palette_mut(dark) = custom::palette_from(colors, &from, |key| problems.push(format!("colors.{mode}.{key} is not a color.")));
     }
+    theme.scene = file.get("scene").and_then(|v| scene::read(v, &mut problems));
     theme.problem = (!problems.is_empty()).then(|| problems.join(" "));
     Ok(theme)
 }
@@ -110,6 +112,13 @@ pub fn write(theme: &Custom, existing: Option<&str>) -> String {
         colors.insert(mode.to_owned(), Value::Object(kept));
     }
     file.insert("colors".to_owned(), Value::Object(colors));
+    match &theme.scene {
+        Some(look) => drop(file.insert("scene".to_owned(), scene::written(look, file.get("scene")))),
+        // Only a scene this version could draw is one the person took away; any other is not
+        // this version's to remove.
+        None if file.get("scene").is_some_and(|v| scene::read(v, &mut Vec::new()).is_none()) => {}
+        None => drop(file.remove("scene")),
+    }
     let mut text = serde_json::to_string_pretty(&Value::Object(file)).unwrap_or_default();
     text.push('\n');
     text
@@ -141,14 +150,30 @@ mod tests {
 
     #[test]
     fn saving_keeps_what_this_version_does_not_read() {
-        let before = r##"{"version":3,"name":"Old","scene":{"style":"waves"},"colors":{"wide":{"bg":"#111111"},"dark":{"bg":"#000000","glow":"#ff0000"}}}"##;
+        let before = r##"{"version":3,"name":"Old","scene":{"kind":"shader","source":"x"},"colors":{"wide":{"bg":"#111111"},"dark":{"bg":"#000000","glow":"#ff0000"}}}"##;
         let mut t = read("mine", before).unwrap();
         t.name = "New".into();
         let v: Value = serde_json::from_str(&write(&t, Some(before))).unwrap();
-        assert_eq!(v["scene"]["style"], "waves");
+        assert_eq!(v["scene"]["source"], "x");
         assert_eq!((&v["version"], &v["colors"]["wide"]["bg"], &v["colors"]["dark"]["glow"]), (&serde_json::json!(3), &serde_json::json!("#111111"), &serde_json::json!("#ff0000")));
         assert_eq!(v["name"], "New");
         assert_eq!(v["colors"]["dark"]["bg"], "#000000");
+    }
+
+    #[test]
+    fn a_scene_is_read_written_and_removed() {
+        let text = r##"{"name":"Sea","scene":{"style":"waves","dark":{"speed":0.3}}}"##;
+        let mut t = read("sea", text).unwrap();
+        let look = t.scene.unwrap();
+        assert_eq!((look.dark.get("speed"), t.problem.clone()), (Some(rune_fx::Value::Number(0.3)), None));
+        assert_eq!(read("sea", &write(&t, Some(text))), Ok(t.clone()));
+        t.scene = None;
+        assert!(object(&write(&t, Some(text))).unwrap().get("scene").is_none());
+        let text = r##"{"scene":{"style":"nope","dark":{"speed":1}}}"##;
+        let mut broken = read("sea", text).unwrap();
+        assert!(broken.scene.is_none() && broken.problem.clone().unwrap().contains("scene.style"));
+        broken.name = "Sea".into();
+        assert_eq!(object(&write(&broken, Some(text))).unwrap()["scene"]["dark"]["speed"], 1, "a scene that could not be read is not saved over");
     }
 
     #[test]

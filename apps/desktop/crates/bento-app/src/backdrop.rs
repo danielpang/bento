@@ -19,7 +19,7 @@ use rune::{Color, El, ImageCache, ImageFilter, MaterialParams, Pixels, SurfaceFi
 use crate::data;
 use crate::state::State;
 use crate::theme::Tokens;
-use crate::theme::scene::Scene;
+use crate::theme::scene::Look;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Kind {
@@ -334,7 +334,11 @@ pub fn find(id: &str) -> Option<&'static Art> {
 
 impl Backdrop {
     pub fn tint(&self) -> f32 {
-        match self.kind {
+        self.tint_of(self.kind)
+    }
+
+    fn tint_of(&self, kind: Kind) -> f32 {
+        match kind {
             Kind::Solid => 1.0,
             Kind::Glass => self.glass_tint,
             Kind::Image => self.image_tint,
@@ -780,13 +784,27 @@ fn save(s: &mut State) {
 }
 
 /// The moving background the window shows: the chosen theme's, while the background is left to it.
-pub fn scene(s: &State) -> Option<Scene> {
-    (s.backdrop.kind == Kind::Scene).then(|| crate::theme::catalog::find_scene(&s.settings.theme)).flatten()
+/// With it, whose it is, for `metal::scene`.
+pub fn scene(s: &State) -> Option<(&str, Look)> {
+    let id = s.settings.theme.as_str();
+    (s.backdrop.kind == Kind::Scene).then(|| crate::theme::look(id, &s.settings.custom)).flatten().map(|look| (id, look))
+}
+
+/// The background as the window draws it now: a theme being edited shows its own scene, or
+/// none, whatever the chosen theme has.
+fn shown(s: &State) -> (Kind, Option<(&str, Look)>) {
+    match crate::pages::settings::editing(s) {
+        Some(e) => match e.draft.scene {
+            Some(look) => (Kind::Scene, Some((crate::pages::settings::DRAFT_SCENE, look))),
+            None => (if s.backdrop.kind == Kind::Scene { Kind::Solid } else { s.backdrop.kind }, None),
+        },
+        None => (s.backdrop.kind, scene(s)),
+    }
 }
 
 /// A theme was picked: an animated one takes the background over, and leaving one gives it back.
 pub fn follow_theme(s: &mut State) {
-    let animated = crate::theme::catalog::find_scene(&s.settings.theme).is_some();
+    let animated = crate::theme::look(&s.settings.theme, &s.settings.custom).is_some();
     if animated && s.backdrop.kind != Kind::Scene {
         s.backdrop.before_scene = s.backdrop.kind;
         choose_kind(s, Kind::Scene);
@@ -795,14 +813,20 @@ pub fn follow_theme(s: &mut State) {
     }
 }
 
+/// How much of the theme's color covers the background the window draws now.
+pub fn tint(s: &State) -> f32 {
+    s.backdrop.tint_of(shown(s).0)
+}
+
 /// What the window draws under the shell, filling it, or nothing for Bento's own color.
 /// `under` is the color the theme puts behind the panes, which tints the glass, picture or scene.
-/// `moving` false rests a scene on one frame.
-pub fn layer(s: &State, under: Color, t: &Tokens, moving: bool) -> Option<El> {
+/// `dark` is the variant the window wears, and `moving` false rests a scene on one frame.
+pub fn layer(s: &State, under: Color, t: &Tokens, dark: bool, moving: bool) -> Option<El> {
     let b = &s.backdrop;
-    let tint = el().key("backdrop-tint").w_full().h_full().fill(under.alpha(b.tint()));
+    let (kind, scene) = shown(s);
+    let tint = el().key("backdrop-tint").w_full().h_full().fill(under.alpha(b.tint_of(kind)));
     let base = el().key("backdrop").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).a11y_hidden();
-    match b.kind {
+    match kind {
         Kind::Solid => None,
         // The native glass replaces this element's own fill, so the tint is a child drawn over it.
         Kind::Glass => Some(base.system_material_with(SystemMaterial::Glass, MaterialParams::new()).child(tint)),
@@ -812,8 +836,8 @@ pub fn layer(s: &State, under: Color, t: &Tokens, moving: bool) -> Option<El> {
             Some(base.fill(t.bg).children(picture).child(tint.pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))))
         }
         Kind::Scene => {
-            let dark = t.text.luminance() > t.bg.luminance();
-            Some(base.fill(t.bg).child(crate::metal::scene(scene(s)?, dark, moving)).child(tint.pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))))
+            let (name, look) = scene?;
+            Some(base.fill(t.bg).child(crate::metal::scene(name, look, dark, moving)).child(tint.pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))))
         }
     }
 }

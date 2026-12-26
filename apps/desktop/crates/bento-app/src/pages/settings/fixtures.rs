@@ -275,7 +275,8 @@ fn customs(s: &mut State) {
     for (i, v) in [(0, 0x120d14), (1, 0x1a1320), (2, 0x221a2a), (3, 0x33283d), (6, 0xff5f8f), (7, 0x6fb7ff)] {
         set(&mut ember.dark, i, v);
     }
-    let sea = Custom::new("custom-2".into(), "Deep sea".into(), crate::theme::catalog::variants("nord"));
+    let mut sea = Custom::new("custom-2".into(), "Deep sea".into(), crate::theme::catalog::variants("nord"));
+    sea.scene = rune_fx::fill_style("waves").map(|style| crate::theme::scene::in_colors(style, &sea.dark, &sea.light));
     s.settings.custom = vec![ember, sea];
     s.settings.rotation = vec!["tide".into(), "custom-1".into()];
 }
@@ -303,6 +304,45 @@ pub fn appearance_editor(s: &mut State) {
         e.hsv = rune_kit::Hsv::from_hex("#ff5f8f").unwrap_or(e.hsv);
     }
     s.settings.theme_code = rune::TextEdit::new("#ff5f8f");
+}
+
+/// The editor on a theme's moving background, in style `style`.
+fn editing_scene(s: &mut State, style: &str, dark: bool) {
+    appearance_custom(s);
+    if !dark {
+        s.settings.mode = Mode::Light;
+    }
+    let ember = &mut s.settings.custom[0];
+    ember.scene = rune_fx::fill_style(style).map(|style| crate::theme::scene::in_colors(style, &ember.dark, &ember.light));
+    theme_editor::edit(s, "custom-1", dark);
+    if let Some(e) = s.settings.editor.as_mut() {
+        e.tab = theme_editor::Tab::Background;
+        e.place.1 = 1;
+    }
+    theme_editor::aim(s);
+}
+
+/// A theme of the person's own with a moving background, read from a theme file as written.
+pub fn own_animated(s: &mut State) {
+    let file = r##"{"version":2,"name":"Aurora","base":"nord","scene":{"style":"swirl","dark":{"colors":["#041018","#0f6e5c","#7be0a8","#3a2a7a"],"speed":0.1,"scale":400}}}"##;
+    s.settings.custom = crate::theme::file::read("aurora", file).into_iter().collect();
+    animated(s, "aurora", Mode::Dark);
+}
+
+pub fn appearance_scene(s: &mut State) {
+    editing_scene(s, "swirl", true);
+}
+
+pub fn appearance_scene_light(s: &mut State) {
+    editing_scene(s, "mesh_gradient", false);
+}
+
+pub fn appearance_scene_dither(s: &mut State) {
+    editing_scene(s, "dither", true);
+}
+
+pub fn appearance_scene_grain(s: &mut State) {
+    editing_scene(s, "grain_gradient", true);
 }
 
 pub fn appearance_editor_new(s: &mut State) {

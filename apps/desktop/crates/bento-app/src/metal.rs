@@ -8,6 +8,7 @@ use rune::{El, effect};
 use rune_fx::*;
 
 use crate::state::State;
+use crate::theme::scene::Look;
 
 pub const CHROME: u32 = 1;
 pub const GOLD: u32 = 2;
@@ -36,9 +37,32 @@ pub fn orb(kind: u32, flow: f32, size: f32) -> El {
     effect(kind).effect_data([0.0, flow, 0.0, 0.0]).size(size, size).radius(size / 2.0)
 }
 
-/// An animated theme's background, filling the parent. `moving` false rests it on one frame.
-pub fn scene(scene: crate::theme::scene::Scene, dark: bool, moving: bool) -> El {
-    effect(scene.mark()).effect_data([0.0, if moving { 1.0 } else { 0.0 }, if dark { 1.0 } else { 0.0 }, 0.0]).absolute(0.0, 0.0).w_full().h_full()
+/// A theme's scene. Its data is `[0, moving, dark, slot]`, the slot being its place in `SCENES`.
+const SCENE: u32 = 32;
+
+/// The looks scenes are drawn with, each under the name of what shows it, since an effect's
+/// data has no room for one.
+static SCENES: std::sync::Mutex<Vec<(String, Look)>> = std::sync::Mutex::new(Vec::new());
+
+fn slot(name: &str, look: Look) -> usize {
+    let mut all = SCENES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    match all.iter().position(|(n, _)| n == name) {
+        Some(i) => {
+            all[i].1 = look;
+            i
+        }
+        None => {
+            all.push((name.to_owned(), look));
+            all.len() - 1
+        }
+    }
+}
+
+/// A theme's moving background, filling the parent. `name` says whose it is: the theme's id, so
+/// every place that shows the theme draws the same look. `moving` false rests it on one frame.
+pub fn scene(name: &str, look: Look, dark: bool, moving: bool) -> El {
+    let data = [0.0, if moving { 1.0 } else { 0.0 }, if dark { 1.0 } else { 0.0 }, slot(name, look) as f32];
+    effect(SCENE).effect_data(data).absolute(0.0, 0.0).w_full().h_full()
 }
 
 /// The moment a resting scene shows: far enough in that every fill has left its opening pose.
@@ -118,11 +142,12 @@ fn layer(kind: u32, d: [f32; 4], shape: Shape, t: f32) -> Option<(FxLayer, bool)
             };
             Some((Fx::glow(p).on(shape).at(t), d[1] > 0.0))
         }
-        _ => {
-            let scene = crate::theme::scene::Scene::from_mark(kind)?;
+        SCENE => {
+            let look = SCENES.lock().ok()?.get(d[3] as usize)?.1;
             let moving = d[1] > 0.0;
-            Some((Fx::fill(scene.fill(d[2] > 0.5)).on(shape).at(if moving { t } else { SCENE_REST }), moving))
+            Some((Fx::fill(look.fill(d[2] > 0.5)).on(shape).at(if moving { t } else { SCENE_REST }), moving))
         }
+        _ => None,
     }
 }
 

@@ -1,0 +1,23 @@
+{
+  "dark": {
+    "base": "#180d1c",
+    "colors": [
+      "#ff5e3a",
+      "#ff9a3c",
+      "#ff2d6f"
+    ],
+    "count": 6,
+    "gloss": 0.35,
+    "size": 0.22,
+    "speed": 0.14
+  },
+  "light": {
+    "base": "#fff1ea",
+    "colors": [
+      "#ff9d7a",
+      "#ffc46b",
+      "#ff8fb0"
+    ]
+  },
+  "style": "metaballs"
+}

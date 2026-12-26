@@ -312,6 +312,7 @@ const SCENES: &[pages::Scene] = &[
     ("no-inspector", fixtures::no_inspector),
     ("board-glass", board_glass),
     ("board-picture", board_picture),
+    ("board-own-scene", board_own_scene),
     ("board-daybreak", board_daybreak),
     ("board-daybreak-light", board_daybreak_light),
     ("board-tide", board_tide),
@@ -366,6 +367,11 @@ fn board_glass(s: &mut State) {
 fn board_picture(s: &mut State) {
     fixtures::board(s);
     backdrop::fixtures::picture(s);
+}
+
+fn board_own_scene(s: &mut State) {
+    fixtures::board(s);
+    pages::settings::fixtures::own_animated(s);
 }
 
 macro_rules! board_animated {
