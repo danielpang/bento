@@ -1,0 +1,28 @@
+{
+  "dark": {
+    "colors": [
+      "#0b2a3f",
+      "#12a5a0",
+      "#f2f0e6",
+      "#e23d8a",
+      "#f2b441",
+      "#2a1a55"
+    ],
+    "scale": 520.0,
+    "speed": 0.16,
+    "twist": 0.15,
+    "warp": 2.2
+  },
+  "intensity": 0.8,
+  "light": {
+    "colors": [
+      "#bfeee9",
+      "#5fd0c8",
+      "#fffaf0",
+      "#f59ac0",
+      "#fad98a",
+      "#c9b8f0"
+    ]
+  },
+  "style": "swirl"
+}

@@ -6,12 +6,18 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 use rune::{Drag, El, Key, KeyEvent, Phase, Shadow, TextEdit, Tx, col, el, row, spacer};
 use rune_kit::{Button, ButtonVariant, Hsv, Kit, SegmentedControl, TextInput};
 
-use super::{Confirm, Pending, label, note, panel, themes};
+use super::{Confirm, Pending, label, note, panel, scene_editor, themes};
 use crate::icons;
 use crate::screens::parts;
 use crate::state::State;
 use crate::theme::custom::{self, Custom, STYLES};
 use crate::theme::{self, Tokens, Touch, mono};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Tab {
+    Colors,
+    Background,
+}
 
 pub struct Editor {
     pub draft: Custom,
@@ -23,11 +29,30 @@ pub struct Editor {
     pub style: usize,
     /// The picked color, kept as HSV so a drag through grays and black keeps its hue.
     pub hsv: Hsv,
+    pub tab: Tab,
+    /// The color of the background being picked: a setting and, in a list, which color of it.
+    pub place: (&'static str, usize),
 }
 
 impl Editor {
+    /// The color the wheel holds: one of the palette's, or on the Background tab one of the
+    /// scene's, where there may be none.
+    fn held(&self) -> Option<u32> {
+        match self.tab {
+            Tab::Colors => Some(custom::get(self.draft.palette(self.dark), self.style)),
+            Tab::Background => scene_editor::value(self),
+        }
+    }
+
     fn value(&self) -> u32 {
-        custom::get(self.draft.palette(self.dark), self.style)
+        self.held().unwrap_or_default()
+    }
+
+    fn set_value(&mut self, v: u32) {
+        match self.tab {
+            Tab::Colors => custom::set(self.draft.palette_mut(self.dark), self.style, v),
+            Tab::Background => scene_editor::set_value(self, v),
+        }
     }
 }
 
@@ -46,8 +71,8 @@ pub fn create(s: &mut State, from: &str, dark: bool) {
     let name = if n == 1 { "My theme".to_owned() } else { format!("My theme {n}") };
     let id = themes::free_id(s, &name);
     let draft = match s.settings.custom.iter().find(|c| c.id == from) {
-        Some(c) => Custom { base: c.base.clone(), ..Custom::new(id, name, (c.dark, c.light)) },
-        None => Custom::based_on(id, name, from),
+        Some(c) => Custom { base: c.base.clone(), scene: c.scene, ..Custom::new(id, name, (c.dark, c.light)) },
+        None => Custom { scene: theme::look(from, &[]), ..Custom::based_on(id, name, from) },
     };
     open(s, draft, true, dark);
 }
@@ -63,31 +88,45 @@ fn open(s: &mut State, draft: Custom, new: bool, dark: bool) {
     let hsv = hsv_of(custom::get(draft.palette(dark), 0));
     s.settings.theme_name = TextEdit::new(draft.name.clone());
     s.settings.theme_code = TextEdit::new(hsv.hex());
-    s.settings.editor = Some(Editor { hsv, style: 0, dark, new, draft });
+    let place = draft.scene.map_or(("", 0), |look| scene_editor::first_color(&look.dark));
+    s.settings.editor = Some(Editor { hsv, style: 0, dark, new, draft, tab: Tab::Colors, place });
+}
+
+/// The wheel and the field take up the color now being picked.
+pub(super) fn aim(s: &mut State) {
+    let Some(e) = s.settings.editor.as_mut() else { return };
+    e.hsv = hsv_of(e.value());
+    let code = custom::hex(e.value());
+    s.settings.theme_code.replace_text(code);
 }
 
 fn pick_style(s: &mut State, i: usize) {
     let Some(e) = s.settings.editor.as_mut() else { return };
     e.style = i;
-    e.hsv = hsv_of(e.value());
-    let code = custom::hex(e.value());
-    s.settings.theme_code.replace_text(code);
+    aim(s);
 }
 
 fn pick_variant(s: &mut State, dark: bool) {
     let Some(e) = s.settings.editor.as_mut() else { return };
     e.dark = dark;
-    e.hsv = hsv_of(e.value());
-    let code = custom::hex(e.value());
-    s.settings.theme_code.replace_text(code);
+    // The variants of a scene can hold lists of different lengths.
+    if e.tab == Tab::Background && e.held().is_none() {
+        e.place.1 = 0;
+    }
+    aim(s);
+}
+
+fn pick_tab(s: &mut State, tab: Tab) {
+    let Some(e) = s.settings.editor.as_mut() else { return };
+    e.tab = tab;
+    aim(s);
 }
 
 /// The wheel or the slider moved: the field shows the new code.
-fn set_hsv(s: &mut State, hsv: Hsv) {
+pub(super) fn set_hsv(s: &mut State, hsv: Hsv) {
     let Some(e) = s.settings.editor.as_mut() else { return };
     e.hsv = hsv;
-    let (dark, style) = (e.dark, e.style);
-    custom::set(e.draft.palette_mut(dark), style, value_of(hsv));
+    e.set_value(value_of(hsv));
     s.settings.theme_code.replace_text(hsv.hex());
 }
 
@@ -97,8 +136,7 @@ fn typed(s: &mut State) {
     let Some(v) = custom::parse(&s.settings.theme_code.text) else { return };
     let Some(e) = s.settings.editor.as_mut() else { return };
     e.hsv = hsv_of(v).keep_hue(e.hsv);
-    let (dark, style) = (e.dark, e.style);
-    custom::set(e.draft.palette_mut(dark), style, v);
+    e.set_value(v);
 }
 
 fn submitted(s: &mut State) {
@@ -138,8 +176,16 @@ pub fn view(s: &State, e: &Editor, t: &Tokens, k: &Kit) -> El {
         .on_pick(|s: &mut State, i, _: &mut Tx| pick_variant(s, i == 1))
         .build(k)
         .key("theme-editor-variant");
+    let tabs = SegmentedControl::new(&["Colors", "Background"], Some(usize::from(e.tab == Tab::Background)))
+        .label("Part of the theme")
+        .fit()
+        .icon(0, &icons::PALETTE)
+        .icon(1, &icons::SCENE)
+        .on_pick(|s: &mut State, i, _: &mut Tx| pick_tab(s, if i == 1 { Tab::Background } else { Tab::Colors }))
+        .build(k)
+        .key("theme-editor-tab");
     let title = if e.new { "New theme" } else { "Edit theme" };
-    let head = super::title_row(title, Some(variants), t);
+    let head = super::title_row(title, Some(row().gap(8.0).center_y().child(tabs).child(variants)), t);
     let name = row().w_full().gap(12.0).center_y().child(label("Name", 12.5, 450.0, t.dim).w(44.0)).child(name);
 
     let applied = theme::derive(e.draft.palette(e.dark), e.dark);
@@ -169,8 +215,12 @@ pub fn view(s: &State, e: &Editor, t: &Tokens, k: &Kit) -> El {
         list = list.child(if on { item.fill(t.text.alpha(0.08)) } else { item.touch(t) });
     }
 
-    let picker = picker(s, e, &applied, t, k);
-    let body = row().w_full().gap(20.0).items_start().child(list).child(picker);
+    let left = match e.tab {
+        Tab::Colors => list,
+        Tab::Background => scene_editor::view(e, t, k),
+    };
+    let picker = e.held().map(|_| picker(s, e, &applied, t, k));
+    let body = row().w_full().gap(20.0).items_start().child(left).children(picker);
 
     let mut foot = row().w_full().gap(8.0).center_y();
     if !e.new {
@@ -199,7 +249,7 @@ pub fn view(s: &State, e: &Editor, t: &Tokens, k: &Kit) -> El {
     panel("appearance-editor", t)
         .child(head)
         .child(name)
-        .child(note("Bento shows your colors everywhere as you pick them. Each theme has a light and a dark version; System uses the one that matches your Mac.", t))
+        .child(note("Bento shows your theme everywhere as you make it. Each theme has a light and a dark version; System uses the one that matches your Mac.", t))
         .child(body)
         .child(foot)
 }
@@ -297,7 +347,7 @@ fn picker(s: &State, e: &Editor, applied: &Tokens, t: &Tokens, k: &Kit) -> El {
 
     let v = e.value();
     let field = TextInput::new(&s.settings.theme_code)
-        .label(format!("{} color", STYLES[e.style].1))
+        .label(if e.tab == Tab::Colors { format!("{} color", STYLES[e.style].1) } else { "Background color".to_owned() })
         .placeholder("#rrggbb or 255, 138, 61")
         .width(Some(WHEEL - 36.0))
         .spellcheck(false)
@@ -317,7 +367,7 @@ fn picker(s: &State, e: &Editor, applied: &Tokens, t: &Tokens, k: &Kit) -> El {
         .child(el().w(WHEEL).py((THUMB - BAR) * 0.5).child(bright))
         .child(code)
         .child(mono(format!("rgb({r8}, {g8}, {b8})"), 11.5, t.faint).key("theme-editor-rgb"));
-    if let Some(shown) = lifted(applied, e.style).filter(|shown| *shown != v) {
+    if let Some(shown) = lifted(applied, e.style).filter(|shown| e.tab == Tab::Colors && *shown != v) {
         let lighter = theme::c(shown).luminance() > theme::c(v).luminance();
         let line = format!("Shown {} ({}) so it stays readable on your backgrounds.", if lighter { "lighter" } else { "darker" }, custom::hex(shown));
         out = out.child(label(line, 11.5, 400.0, t.faint).wrap().w(WHEEL).key("theme-editor-lifted"));

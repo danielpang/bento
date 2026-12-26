@@ -62,6 +62,8 @@ pub struct Custom {
     pub base: String,
     pub dark: Palette,
     pub light: Palette,
+    /// Its moving background, when it has one.
+    pub scene: Option<super::scene::Look>,
     /// Why its file could not be used as written, for its card.
     pub problem: Option<String>,
     /// Its file could not be read at all, so these are not its colors and nothing may save over it.
@@ -75,10 +77,11 @@ impl Custom {
     /// A theme named `name` with `from`'s colors, each written out so the editor shows them all.
     pub fn new(id: String, name: String, from: (Palette, Palette)) -> Custom {
         let full = |p: Palette| Palette { dim: Some(get(&p, 5)), ..p };
-        Custom { id, name, about: String::new(), base: super::catalog::BENTO.to_owned(), dark: full(from.0), light: full(from.1), problem: None, unread: false }
+        Custom { id, name, about: String::new(), base: super::catalog::BENTO.to_owned(), dark: full(from.0), light: full(from.1), scene: None, problem: None, unread: false }
     }
 
-    /// A theme with catalog theme `base`'s colors.
+    /// A theme with catalog theme `base`'s colors. The base's scene is not part of it: a file
+    /// says its own, so a still theme can build on an animated one.
     pub fn based_on(id: String, name: String, base: &str) -> Custom {
         let base = super::catalog::find(base).id;
         Custom { base: base.to_owned(), ..Custom::new(id, name, super::catalog::variants(base)) }

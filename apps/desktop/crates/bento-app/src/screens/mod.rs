@@ -218,7 +218,7 @@ fn shell(s: &State, cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec<El>
     let mut frame = k.clone();
     if under.is_some() {
         frame.c.bg_deep = rune::Color::TRANSPARENT;
-        frame.c.bg_base = k.c.bg_base.alpha(s.backdrop.tint());
+        frame.c.bg_base = k.c.bg_base.alpha(crate::backdrop::tint(s));
     }
     let side = side.map(|e| theme::floating_pane(e, t, &frame));
     card::dialogs(s, k, layer);

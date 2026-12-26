@@ -104,7 +104,7 @@ pub fn duplicate(s: &mut State, id: &str, dark: bool) {
         None => {
             let name = format!("{} copy", catalog::find(id).name);
             let to = free_id(s, &name);
-            library::save(&dir, &Custom::based_on(to.clone(), name, id)).map(|()| to)
+            library::save(&dir, &Custom { scene: crate::theme::look(id, &[]), ..Custom::based_on(to.clone(), name, id) }).map(|()| to)
         }
     };
     match made {

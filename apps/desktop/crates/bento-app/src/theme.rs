@@ -64,6 +64,14 @@ pub fn tokens(id: &str, dark: bool, custom: &[custom::Custom]) -> Tokens {
     }
 }
 
+/// The moving background of theme `id`, when it has one.
+pub fn look(id: &str, custom: &[custom::Custom]) -> Option<scene::Look> {
+    match custom.iter().find(|t| t.id == id) {
+        Some(t) => t.scene,
+        None => catalog::find_scene(id).map(scene::Scene::look),
+    }
+}
+
 /// WCAG contrast between two opaque colors.
 pub fn contrast(a: Color, b: Color) -> f32 {
     let (hi, lo) = if a.luminance() > b.luminance() { (a, b) } else { (b, a) };

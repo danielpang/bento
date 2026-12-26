@@ -1,0 +1,28 @@
+{
+  "dark": {
+    "angle": 0.6,
+    "bias": 0.0,
+    "colors": [
+      "#0b1f14",
+      "#16402a",
+      "#2f7a47",
+      "#6cc46a"
+    ],
+    "contrast": 1.0,
+    "input": "noise",
+    "pattern": "bayer8",
+    "pixel": 4.0,
+    "scale": 240.0,
+    "speed": 0.08
+  },
+  "intensity": 0.75,
+  "light": {
+    "colors": [
+      "#cfe8b8",
+      "#e2f2cf",
+      "#eff8e2",
+      "#f8fcf0"
+    ]
+  },
+  "style": "dither"
+}
