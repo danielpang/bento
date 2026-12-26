@@ -544,6 +544,12 @@ pub fn open_session(s: &mut State, feature: &str) {
     s.conn.release(home(s), Some("run"));
     // What the reader shows came from the conversation being left.
     s.reader.close();
+    // The details show for each conversation opened; hiding them lasts while it stays open.
+    if s.screen == Screen::Project {
+        s.chat.side.list.set_open(true);
+    } else {
+        s.session_inspector.set_open(true);
+    }
     page!(s).open = Some(Open::new(feature));
     crate::agent_command::load(s);
     page!(s).diff = drawer::changes::wrapped(DiffState::default());

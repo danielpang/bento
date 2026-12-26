@@ -271,6 +271,11 @@ pub const SCENES: &[Scene] = &[
         base(s);
         open(s, "running", true);
     }),
+    ("sessions/details-hidden", |s| {
+        base(s);
+        open(s, "running", true);
+        s.session_inspector.set_open(false);
+    }),
     ("sessions/media", session_media),
     ("sessions/diagram", session_diagram),
     ("sessions/view", |s| session_view(s, crate::view::fixtures::ANSWER)),

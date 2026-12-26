@@ -245,6 +245,10 @@ pub const SCENES: &[Scene] = &[
         s.chat.side.thread.set_width(620.0);
     }),
     ("project", |s| base(s, true)),
+    ("project/side-hidden", |s| {
+        base(s, true);
+        s.chat.side.list.set_open(false);
+    }),
     ("project/agent-menu", |s| {
         base(s, true);
         crate::agent_command::scenes::agents(s);

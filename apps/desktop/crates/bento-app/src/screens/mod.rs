@@ -213,6 +213,9 @@ fn shell(s: &State, cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec<El>
         Screen::Board => s.selected.as_deref().and_then(|id| s.card(id)).map(|_| inspector::inspector(s, t, k, layer)),
         _ => pages::inspector(s, cx, t, k, layer),
     };
+    if side.is_some() && let Some(toggle) = side_toggle(s, k) {
+        toolbar = toolbar.trailing(toggle);
+    }
     // A glass, picture or animated background shows through the frame and, as much as the slider says, the panes.
     let under = crate::backdrop::layer(s, k.c.bg_deep, t, crate::backdrop::moves(t.still, cx.window_focused()));
     let mut frame = k.clone();
@@ -281,6 +284,30 @@ fn shell(s: &State, cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec<El>
     }
 }
 
+/// Hides or shows the pane beside a conversation, from the same place either way.
+/// The reader and the browser have their own way out.
+fn side_toggle(s: &State, k: &Kit) -> Option<El> {
+    if s.covered() {
+        return None;
+    }
+    let (pane, what) = match s.screen {
+        Screen::Sessions => (s.session_inspector, "details"),
+        Screen::Project => (pages::project::side_pane(s), "side panel"),
+        _ => return None,
+    };
+    let open = pane.is_open();
+    let name = format!("{} {what}", if open { "Hide" } else { "Show" });
+    let keys = crate::shortcuts::keycaps(crate::shortcuts::INSPECTOR).join(if cfg!(target_os = "macos") { "" } else { "+" });
+    Some(
+        icons::button(&rune_kit::shell::INSPECTOR, &name)
+            .help(format!("{name} ({keys})"))
+            .on_press(|s: &mut State| s.inspector_mut().toggle())
+            .build(k)
+            .expanded(open)
+            .key("side-toggle"),
+    )
+}
+
 /// The page's toolbar item and the globe, in order: on a project the globe sits left of the settings gear.
 fn trailing<T>(s: &State, page: Option<T>, globe: Option<T>) -> Vec<T> {
     let (first, second) = if s.screen == Screen::Project { (globe, page) } else { (page, globe) };
@@ -320,5 +347,38 @@ mod tests {
         let mut s = scene("project/started-one");
         s.screen = Screen::Sessions;
         assert_eq!(trailing(&s, Some("sessions-new"), Some("browser-toggle")), ["sessions-new", "browser-toggle"]);
+    }
+
+    #[test]
+    fn hidden_details_stay_hidden_until_another_session_opens() {
+        let k = theme::kit(&theme::tokens("bento", true, &[]));
+        let mut s = scene("sessions");
+        let open = s.sessions.open.as_ref().expect("an open session").feature.clone();
+        assert!(side_toggle(&s, &k).is_some());
+        s.inspector_mut().toggle();
+        pages::sessions::open_session(&mut s, &open);
+        assert!(!s.session_inspector.is_open(), "pressing the open session again changes nothing");
+        assert!(side_toggle(&s, &k).is_some(), "the way back stays on screen");
+        pages::sessions::open_session(&mut s, "other");
+        assert!(s.session_inspector.is_open());
+        s.browser.pane.set_open(true);
+        assert!(side_toggle(&s, &k).is_none(), "the browser closes from its own button");
+    }
+
+    #[test]
+    fn a_hidden_workstream_panel_comes_back_for_what_is_asked_of_it() {
+        let mut s = scene("project/thread");
+        let thread = s.chat.drawer.clone().expect("an open thread");
+        s.inspector_mut().toggle();
+        pages::project::open_thread(&mut s, &thread);
+        assert!(s.chat.drawer.is_some() && pages::project::side_pane(&s).is_open(), "the hidden thread is shown, not closed");
+        pages::project::close_thread(&mut s);
+        s.inspector_mut().toggle();
+        assert!(!pages::project::side_pane(&s).is_open());
+        pages::project::toggle_form(&mut s);
+        assert!(s.chat.form.is_some() && pages::project::side_pane(&s).is_open());
+        s.inspector_mut().toggle();
+        pages::project::toggle_form(&mut s);
+        assert!(s.chat.form.is_some() && pages::project::side_pane(&s).is_open(), "hidden settings are shown, not dropped");
     }
 }
